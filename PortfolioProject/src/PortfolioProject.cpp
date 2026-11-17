@@ -62,7 +62,7 @@ public:
 
 private:
 	static constexpr int maxOxygen_ = 30;
-	static constexpr int cameraSize_ = 5;
+	static constexpr int cameraSize_ = 7;
 
 	std::vector<Area> areas_;
 	int currentArea_ = 0;
@@ -173,6 +173,7 @@ private:
 	}
 
 	void startGame() {
+
 		currentArea_ = 0;
 		playerX_ = 5;
 		playerY_ = 0;
@@ -187,7 +188,7 @@ private:
 			<< "O: oxygen bubble | %: closed door | /: lever | open doors appear as water\n\n"
 			<< "Use i (inspect) beside a lever to toggle its doors. Bubbles refill oxygen without banking treasure.\n"
 			<< "A gap in the seafloor will lead you to the ruins.\n\n"
-			<< "Return to the open ocean surface to bank your treasure.\n";
+			<< "Return to the open ocean's surface to bank your treasure.\n";
 	}
 
 	void display() const {
@@ -197,10 +198,11 @@ private:
 		const int width = static_cast<int>(level_[0].size());
 		const int height = static_cast<int>(level_.size());
 
-		const int left = std::clamp(playerX_ - 2, 0, width - cameraSize_);
-		const int top = std::clamp(playerY_ - 2, 0, height - cameraSize_);
+		const int left = std::clamp(playerX_ - cameraSize_ / 2, 0, width - cameraSize_);
+		const int top = std::clamp(playerY_ - cameraSize_ / 2, 0, height - cameraSize_);
 
 		std::cout << '\n' << area.name << '\n';
+		std::cout << "Oxygen: " << oxygen_ << '/' << maxOxygen_ << "\nTotal earnings: $" << totalEarnings_ << "\n\n";
 
 		for (int y = top; y < top + cameraSize_; ++y) {
 			for (int x = left; x < left + cameraSize_; ++x) {
@@ -230,7 +232,6 @@ private:
 			std::cout << '\n';
 		}
 
-		std::cout << "Oxygen: " << oxygen_ << '/' << maxOxygen_ << "\nTotal earnings: $" << totalEarnings_ << '\n';
 	}
 
 	void inspect() {
@@ -238,14 +239,14 @@ private:
 		auto& area = areas_[currentArea_];
 
 		for (const auto& door : area.doors) {
-			if (std::abs(door.x - playerX_) + std::abs(door.y - playerY_) == 1) {
+			if (std::max(std::abs(door.x - playerX_), std::abs(door.y - playerY_)) == 1) {
 				found = true;
 				std::cout << "Door " << door.index << (door.open ? " is open.\n" : " is closed.\n");
 			}
 		}
 
 		for (const auto& lever : area.levers) {
-			if (std::abs(lever.x - playerX_) + std::abs(lever.y - playerY_) != 1) {
+			if (std::max(std::abs(lever.x - playerX_), std::abs(lever.y - playerY_)) != 1) {
 				continue;
 			}
 
@@ -276,7 +277,7 @@ private:
 		}
 
 		for (auto& object : area.objects) {
-			const int distance = std::abs(object.x - playerX_) + std::abs(object.y - playerY_);
+			const int distance = std::max(std::abs(object.x - playerX_), std::abs(object.y - playerY_));
 
 			if (object.collected || distance != 1) {
 				continue;
@@ -386,6 +387,7 @@ private:
 			if (!readInput(input)) {
 				return false;
 			}
+
 
 			if (input == "menu") {
 				std::cout << "Game ended. Unbanked treasure is lost.\n";
