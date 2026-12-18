@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -26,12 +27,20 @@ struct Lever {
 	int index;
 };
 
+struct BreakableWall {
+	int x;
+	int y;
+	int durability;
+	bool destroyed = false;
+};
+
 struct Area {
 	std::string name;
 	std::vector<std::string> tiles;
 	std::vector<OceanObject> objects;
 	std::vector<Door> doors;
 	std::vector<Lever> levers;
+	std::vector<BreakableWall> walls;
 };
 
 class Game {
@@ -40,19 +49,31 @@ public:
 		std::cout << "Ocean Explorer\n";
 
 		while (true) {
-			std::cout << "\n1) Start game\n2) Quit\nChoose an option: ";
+			std::cout << "\n1) Start game\n2) Load game\n3) Quit\nChoose an option: ";
 			std::string input;
 
-			if (!readInput(input) || input == "2") {
+			if (!readInput(input) || input == "3") {
 				return;
 			}
 
-			if (input != "1") {
-				std::cout << "Please enter 1 or 2.\n";
+			if (input == "1") {
+				startGame();
+			}
+			else if (input == "2") {
+				if (!loadGame()) {
+					std::cout << "Could not load save.portfolio. The file is missing or invalid.\n";
+					continue;
+				}
+
+				std::cout << "Game loaded.\n";
+				if (!surfaceMenu()) {
+					return;
+				}
+			}
+			else {
+				std::cout << "Please enter 1, 2, or 3.\n";
 				continue;
 			}
-
-			startGame();
 
 			if (!explore()) {
 				return;
@@ -61,8 +82,9 @@ public:
 	}
 
 private:
-	static constexpr int maxOxygen_ = 30;
-	static constexpr int cameraSize_ = 7;
+	int maxOxygen_ = 30;
+	int cameraSize_ = 7;
+	int strength_ = 1;
 
 	std::vector<Area> areas_;
 	int currentArea_ = 0;
@@ -90,14 +112,15 @@ private:
 		" ###    ##        ##",
 		"        ###         ",
 		"    ##        ##    ",
-		"    ###       ###   ",
-		"                    ",
+		"    ###       ## #  ",
+		"               # #  ",
 		"####### ############"
 		};
 
 		ocean.tiles[6][5] = 'O';
 		ocean.tiles[10][7] = 'O';
 		ocean.tiles[10][16] = 'O';
+		ocean.walls = { { 5, 2, 1 }, { 16, 12, 2 } };
 
 		ocean.objects = {
 			{ 5, 3, "Gold coin", "A gold coin lies in the sand.", 5 },
@@ -115,9 +138,9 @@ private:
 		ruins.name = "Sunken ruins";
 		ruins.tiles = {
 			"####### ############",
-			"#         #        #",
-			"#         #        #",
-			"#  ##     #        #",
+			"#         #    ### #",
+			"#         #    # # #",
+			"#  ##     #    # # #",
 			"#                  #",
 			"#         #   ##   #",
 			"#         #   ##   #",
@@ -146,6 +169,7 @@ private:
 		};
 		ruins.doors = { { 10, 4, 1 }, { 10, 10, 1 } };
 		ruins.levers = { { 8, 4, 1 }, { 12, 10, 1 } };
+		ruins.walls = { { 16, 3, 3 } };
 
 		areas_ = { ocean, ruins };
 	}
@@ -173,7 +197,9 @@ private:
 	}
 
 	void startGame() {
-
+		maxOxygen_ = 30;
+		cameraSize_ = 7;
+		strength_ = 1;
 		currentArea_ = 0;
 		playerX_ = 5;
 		playerY_ = 0;
@@ -188,7 +214,159 @@ private:
 			<< "O: oxygen bubble | %: closed door | /: lever | open doors appear as water\n\n"
 			<< "Use i (inspect) beside a lever to toggle its doors. Bubbles refill oxygen without banking treasure.\n"
 			<< "A gap in the seafloor will lead you to the ruins.\n\n"
-			<< "Return to the open ocean's surface to bank your treasure.\n";
+			<< "X: inspect for durability, then move into the wall to break it if strong enough.\n"
+			<< "Return to the surface to bank treasure, buy upgrades and save.\n";
+	}
+
+	// little toy "encryption" i made for fun
+	void applyXor(int& value, int& keyIndex) const {
+		static const std::string key = "We_WErE_NoT_THe_fiRsT_TO_DIVE";
+		char* bytes = reinterpret_cast<char*>(&value);
+
+		for (int i = 0; i < static_cast<int>(sizeof(value)); ++i) {
+			bytes[i] ^= key[keyIndex];
+			keyIndex = (keyIndex + 1) % key.size();
+		}
+	}
+
+	bool saveGame() const {
+		std::ofstream file("save.portfolio", std::ios::binary);
+		if (!file) {
+			return false;
+		}
+
+		int keyIndex = 0;
+		auto writeInt = [&](int value) {
+			applyXor(value, keyIndex);
+			file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+		};
+
+		writeInt(currentArea_);
+		writeInt(playerX_);
+		writeInt(playerY_);
+		writeInt(maxOxygen_);
+		writeInt(oxygen_);
+		writeInt(cameraSize_);
+		writeInt(strength_);
+		writeInt(totalEarnings_);
+
+		for (const auto& area : areas_) {
+			for (const auto& object : area.objects) {
+				writeInt(object.collected);
+			}
+
+			for (const auto& door : area.doors) {
+				writeInt(door.open);
+			}
+
+			for (const auto& wall : area.walls) {
+				writeInt(wall.destroyed);
+			}
+		}
+
+		file.close();
+		return !file.fail();
+	}
+
+	bool loadGame() {
+		std::ifstream file("save.portfolio", std::ios::binary);
+		if (!file) {
+			return false;
+		}
+
+		int keyIndex = 0;
+		auto readInt = [&]() {
+			int value = 0;
+			file.read(reinterpret_cast<char*>(&value), sizeof(value));
+			applyXor(value, keyIndex);
+			return value;
+		};
+
+		createAreas();
+		cargo_.clear();
+		currentArea_ = readInt();
+		playerX_ = readInt();
+		playerY_ = readInt();
+		maxOxygen_ = readInt();
+		oxygen_ = readInt();
+		cameraSize_ = readInt();
+		strength_ = readInt();
+		totalEarnings_ = readInt();
+
+		if (currentArea_ != 0 || playerY_ != 0 || playerX_ < 0 || playerX_ >= static_cast<int>(areas_[0].tiles[0].size()) ||
+			maxOxygen_ < 30 || maxOxygen_ > 60 || maxOxygen_ % 10 != 0 || oxygen_ != maxOxygen_ ||
+			cameraSize_ < 7 || cameraSize_ > 13 || cameraSize_ % 2 == 0 ||
+			strength_ < 1 || strength_ > 3 || totalEarnings_ < 0) {
+			return false;
+		}
+
+		for (auto& area : areas_) {
+			for (auto& object : area.objects) {
+				object.collected = readInt() != 0;
+			}
+
+			for (auto& door : area.doors) {
+				door.open = readInt() != 0;
+			}
+
+			for (auto& wall : area.walls) {
+				wall.destroyed = readInt() != 0;
+			}
+		}
+
+		return !file.fail();
+	}
+
+	void buyUpgrade(int& stat, int increase, int maximum, int cost) {
+		if (stat >= maximum) {
+			std::cout << "Already at maximum.\n";
+		}
+		else if (totalEarnings_ < cost) {
+			std::cout << "Not enough money.\n";
+		}
+		else {
+			stat += increase;
+			totalEarnings_ -= cost;
+			std::cout << "Upgrade purchased.\n";
+		}
+	}
+
+	bool surfaceMenu() {
+		while (true) {
+			std::cout << "\nSurface\nAvailable money: $" << totalEarnings_
+				<< "\nMaximum oxygen: " << maxOxygen_
+				<< "\nCamera size: " << cameraSize_ << 'x' << cameraSize_
+				<< "\nStrength: " << strength_ << "\n\n"
+				<< "1) Increase oxygen by 10 ($50)\n"
+				<< "2) Increase camera width and height by 2 ($75)\n"
+				<< "3) Increase strength by 1 ($100)\n"
+				<< "4) Save game\n5) Continue exploring\nChoose an option: ";
+
+			std::string input;
+			if (!readInput(input)) {
+				return false;
+			}
+
+			if (input == "1") {
+				buyUpgrade(maxOxygen_, 10, 60, 50);
+				oxygen_ = maxOxygen_;
+			}
+			else if (input == "2") {
+				buyUpgrade(cameraSize_, 2, 13, 75);
+			}
+			else if (input == "3") {
+				buyUpgrade(strength_, 1, 3, 100);
+			}
+			else if (input == "4") {
+				std::cout << (saveGame() ? "Game saved.\n" : "Could not save game.\n");
+			}
+			else if (input == "5") {
+				return true;
+			}
+			else {
+				std::cout << "Please enter a number from 1 to 5.\n";
+			}
+		}
 	}
 
 	void display() const {
@@ -211,6 +389,12 @@ private:
 				for (const auto& object : area.objects) {
 					if (!object.collected && object.x == x && object.y == y) {
 						tile = object.value > 0 ? '*' : '?';
+					}
+				}
+
+				for (const auto& wall : area.walls) {
+					if (!wall.destroyed && wall.x == x && wall.y == y) {
+						tile = 'X';
 					}
 				}
 
@@ -237,6 +421,13 @@ private:
 	void inspect() {
 		bool found = false;
 		auto& area = areas_[currentArea_];
+
+		for (const auto& wall : area.walls) {
+			if (!wall.destroyed && std::max(std::abs(wall.x - playerX_), std::abs(wall.y - playerY_)) == 1) {
+				found = true;
+				std::cout << "This wall has a durability of " << wall.durability << ". Your strength is " << strength_ << ".\n";
+			}
+		}
 
 		for (const auto& door : area.doors) {
 			if (std::max(std::abs(door.x - playerX_), std::abs(door.y - playerY_)) == 1) {
@@ -329,7 +520,7 @@ private:
 			y = static_cast<int>(areas_[0].tiles.size()) - 1;
 		}
 
-		const auto& area = areas_[nextArea];
+		auto& area = areas_[nextArea];
 
 		if (y < 0 || y >= static_cast<int>(area.tiles.size()) ||
 			x < 0 || x >= static_cast<int>(area.tiles[0].size())) {
@@ -349,7 +540,19 @@ private:
 			}
 		}
 
-		const bool wasUnderwater = currentArea_ != 0 || playerY_ > 0;
+		for (auto& wall : area.walls) {
+			if (wall.destroyed || wall.x != x || wall.y != y) {
+				continue;
+			}
+
+			if (strength_ < wall.durability) {
+				std::cout << "You need strength " << wall.durability << " to break this wall.\n";
+				return false;
+			}
+
+			wall.destroyed = true;
+			std::cout << "Wall destroyed.\n";
+		}
 
 		if (nextArea != currentArea_) {
 			std::cout << "Entering " << area.name << ".\n";
@@ -358,20 +561,13 @@ private:
 		currentArea_ = nextArea;
 		playerX_ = x;
 		playerY_ = y;
-		--oxygen_;
+		if (currentArea_ != 0 || playerY_ > 0) {
+			--oxygen_;
+		}
 
 		if (area.tiles[y][x] == 'O') {
 			oxygen_ = maxOxygen_;
 			std::cout << "Oxygen bubble reached. Oxygen refilled.\n";
-		}
-
-		if (currentArea_ == 0 && playerY_ == 0) {
-			if (wasUnderwater) {
-				reachSurface();
-			}
-			else {
-				oxygen_ = maxOxygen_;
-			}
 		}
 
 		return true;
@@ -381,6 +577,7 @@ private:
 		display();
 
 		while (oxygen_ > 0) {
+			std::cout << "------------------\n";
 			std::cout << "Enter a move: ";
 			std::string input;
 
@@ -401,6 +598,7 @@ private:
 			}
 
 			bool moved = false;
+			const bool underwater = currentArea_ != 0 || playerY_ > 0;
 
 			if (input == "w") {
 				moved = move(0, -1);
@@ -419,6 +617,13 @@ private:
 			}
 
 			if (moved) {
+				if (underwater && currentArea_ == 0 && playerY_ == 0) {
+					reachSurface();
+					if (!surfaceMenu()) {
+						return false;
+					}
+				}
+
 				display();
 			}
 		}
